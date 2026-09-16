@@ -41,7 +41,7 @@ When GitHub Pages is enabled for the `/docs` folder, that file becomes the publi
 Privacy Policy page.
 
 **Before public release:** edit the privacy policy and replace
-`[ADD PUBLIC SUPPORT EMAIL BEFORE RELEASE]` with the public support/contact address for
+`jakefbrecovery2@gmail.com` with the public support/contact address for
 The Virtual Samurai.
 
 ## Building
