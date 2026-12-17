@@ -12,8 +12,8 @@ android {
         applicationId = "com.tj.questsight"
         minSdk = 29
         targetSdk = 35
-        versionCode = 10
-        versionName = "0.10.0"
+        versionCode = 23
+        versionName = "0.22.0"
     }
 
     compileOptions {

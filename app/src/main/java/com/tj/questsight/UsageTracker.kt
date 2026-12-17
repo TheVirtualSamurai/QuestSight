@@ -39,17 +39,28 @@ object UsageTracker {
         hasImage: Boolean,
         fullVisionSample: Boolean
     ) {
+        val usage = responseJson.optJSONObject("usage")
+        // Responses/Anthropic use input_tokens/output_tokens; chat-completions
+        // providers (OpenRouter, Gemini, custom gateways) use prompt/completion.
+        val input = usage?.optLong("input_tokens", usage.optLong("prompt_tokens", 0L)) ?: 0L
+        val output = usage?.optLong("output_tokens", usage.optLong("completion_tokens", 0L)) ?: 0L
+        recordUsage(context, input, output, hasImage, fullVisionSample)
+    }
+
+    fun recordUsage(
+        context: Context,
+        inputTokens: Long,
+        outputTokens: Long,
+        hasImage: Boolean,
+        fullVisionSample: Boolean
+    ) {
         ensureToday(context)
         val p = prefs(context)
-        val usage = responseJson.optJSONObject("usage")
-
-        val input = usage?.optLong("input_tokens", 0L) ?: 0L
-        val output = usage?.optLong("output_tokens", 0L) ?: 0L
-        val total = usage?.optLong("total_tokens", input + output) ?: (input + output)
+        val total = inputTokens + outputTokens
 
         p.edit()
-            .putLong("input_tokens", p.getLong("input_tokens", 0L) + input)
-            .putLong("output_tokens", p.getLong("output_tokens", 0L) + output)
+            .putLong("input_tokens", p.getLong("input_tokens", 0L) + inputTokens)
+            .putLong("output_tokens", p.getLong("output_tokens", 0L) + outputTokens)
             .putLong("total_tokens", p.getLong("total_tokens", 0L) + total)
             .putLong("response_requests", p.getLong("response_requests", 0L) + 1L)
             .putLong(

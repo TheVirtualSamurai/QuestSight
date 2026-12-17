@@ -45,12 +45,12 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.roundToInt
 
-private val Ink = Color(0xFF111111)
-private val SoftInk = Color(0xFF5E5E5E)
-private val Hairline = Color(0xFFD8D8D8)
-private val Cloud = Color(0xFFF4F4F4)
-private val PureWhite = Color.White
-private val StatusGreen = Color(0xFF10A37F)
+val Ink = Color(0xFF111111)
+val SoftInk = Color(0xFF5E5E5E)
+val Hairline = Color(0xFFD8D8D8)
+val Cloud = Color(0xFFF4F4F4)
+val PureWhite = Color.White
+val StatusGreen = Color(0xFF10A37F)
 
 private val QuestSightColors = lightColorScheme(
     primary = Ink,
@@ -140,12 +140,30 @@ private fun SettingsScreen(
     onCancel: () -> Unit
 ) {
     var apiKey by remember { mutableStateOf("") }
-    var model by remember { mutableStateOf(settings.getModel()) }
+    var providerId by remember { mutableStateOf(settings.getSelectedProviderId()) }
+    var customBaseUrl by remember { mutableStateOf(settings.getCustomBaseUrl()) }
+    var model by remember { mutableStateOf(settings.getModel(providerId)) }
+    val provider = AiProviders.byId(providerId)
+
+    fun currentEndpoint(): AiEndpoint {
+        val key = apiKey.ifBlank { settings.getApiKey(providerId).orEmpty() }
+        return AiProviders.endpoint(provider, key, model, customBaseUrl)
+    }
+
+    fun selectProvider(option: AiProvider) {
+        providerId = option.id
+        apiKey = ""
+        model = settings.getModel(option.id)
+        customBaseUrl = settings.getCustomBaseUrl()
+    }
     var showKey by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     var opacity by remember { mutableStateOf(settings.getUiOpacity()) }
+    var themeId by remember { mutableStateOf(settings.getTheme()) }
+    var wakeAckSound by remember { mutableStateOf(settings.getWakeAckSound()) }
     var usage by remember { mutableStateOf(UsageTracker.snapshot(activity)) }
+    var wizardProviderId by remember { mutableStateOf<String?>(null) }
 
     val scope = rememberCoroutineScope()
 
@@ -166,9 +184,16 @@ private fun SettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .clip(SlantedPanelShape)
-                .background(PureWhite.copy(alpha = opacity))
+                .background(ThemePanelBaseColor(themeId, opacity))
         ) {
-            WaveField(
+            ThemeBackdrop(
+                themeId = themeId,
+                modifier = Modifier.matchParentSize(),
+                opacity = opacity
+            )
+
+            ThemeFrameOverlay(
+                themeId = themeId,
                 modifier = Modifier.matchParentSize(),
                 opacity = opacity
             )
@@ -231,7 +256,7 @@ private fun SettingsScreen(
                         }
 
                         Text(
-                            "v0.10.0",
+                            "v0.22.0",
                             color = SoftInk,
                             fontSize = 11.sp
                         )
@@ -252,10 +277,106 @@ private fun SettingsScreen(
                 ) {
                     GlassCard(opacity) {
                         Text(
-                            "OpenAI connection",
+                            "Free starter — no credits needed",
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 18.sp
                         )
+
+                        Spacer(Modifier.height(6.dp))
+
+                        Text(
+                            "Vision-capable models you can use for free (limited quotas). " +
+                                "Tap one and QuestSight walks you through it step by step — " +
+                                "free account, free key, paste, test, done. If a free quota " +
+                                "runs out later, QuestSight automatically switches to your " +
+                                "other saved free services. Spoken replies use your Quest's " +
+                                "built-in voice for free (see Voice replies in Help).",
+                            color = SoftInk,
+                            fontSize = 13.sp
+                        )
+
+                        Spacer(Modifier.height(10.dp))
+
+                        Button(
+                            onClick = { wizardProviderId = AiProviders.OPENROUTER },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Ink
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Walk me through OpenRouter free setup")
+                        }
+
+                        Spacer(Modifier.height(8.dp))
+
+                        Button(
+                            onClick = { wizardProviderId = AiProviders.GEMINI },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Ink
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Walk me through Gemini free setup")
+                        }
+
+                        Spacer(Modifier.height(8.dp))
+
+                        Button(
+                            onClick = { wizardProviderId = AiProviders.GROQ },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Ink
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Walk me through Groq free setup")
+                        }
+                    }
+
+                    GlassCard(opacity) {
+                        Text(
+                            "AI provider & connection",
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 18.sp
+                        )
+
+                        Spacer(Modifier.height(6.dp))
+
+                        Text(
+                            "Bring your own key and model. Pick the service you want QuestSight " +
+                                "to use for chat and vision — GPT, Claude, Gemini, all of them via " +
+                                "OpenRouter, or any OpenAI-compatible gateway.",
+                            color = SoftInk,
+                            fontSize = 13.sp
+                        )
+
+                        Spacer(Modifier.height(10.dp))
+
+                        AiProviders.all.forEach { option ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { selectProvider(option) }
+                                    .padding(vertical = 4.dp)
+                            ) {
+                                RadioButton(
+                                    selected = providerId == option.id,
+                                    onClick = { selectProvider(option) }
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        option.displayName,
+                                        fontWeight = FontWeight.Medium,
+                                        fontSize = 14.sp
+                                    )
+                                    Text(
+                                        option.notes,
+                                        color = SoftInk,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            }
+                        }
 
                         Spacer(Modifier.height(12.dp))
 
@@ -265,16 +386,16 @@ private fun SettingsScreen(
                             label = {
                                 Text(
                                     if (
-                                        settings.hasApiKey() &&
+                                        settings.hasApiKey(providerId) &&
                                         apiKey.isBlank()
                                     ) {
-                                        "API key — saved"
+                                        "API key — saved for ${provider.shortName}"
                                     } else {
-                                        "OpenAI API key"
+                                        "${provider.shortName} API key"
                                     }
                                 )
                             },
-                            placeholder = { Text("sk-...") },
+                            placeholder = { Text(provider.keyHint) },
                             visualTransformation =
                                 if (showKey) {
                                     VisualTransformation.None
@@ -301,12 +422,13 @@ private fun SettingsScreen(
                                 )
                             }
 
-                            if (settings.hasApiKey()) {
+                            if (settings.hasApiKey(providerId)) {
                                 TextButton(
                                     onClick = {
-                                        settings.clearApiKey()
+                                        settings.clearApiKey(providerId)
                                         apiKey = ""
-                                        message = "Saved key cleared."
+                                        message =
+                                            "Saved ${provider.shortName} key cleared."
                                     }
                                 ) {
                                     Text("Clear key", color = Ink)
@@ -314,16 +436,82 @@ private fun SettingsScreen(
                             }
                         }
 
+                        if (provider.baseUrlEditable) {
+                            OutlinedTextField(
+                                value = customBaseUrl,
+                                onValueChange = { customBaseUrl = it.trim() },
+                                label = { Text("Base URL") },
+                                placeholder = {
+                                    Text("https://your-gateway.example.com/v1")
+                                },
+                                supportingText = {
+                                    Text("OpenAI-compatible endpoint, usually ending in /v1. Chat is sent to <base URL>/chat/completions.")
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true
+                            )
+
+                            Spacer(Modifier.height(8.dp))
+                        }
+
                         OutlinedTextField(
                             value = model,
                             onValueChange = { model = it.trim() },
                             label = { Text("Vision / chat model") },
                             supportingText = {
-                                Text("Default: gpt-4o-mini")
+                                Text(
+                                    "Provider default: " +
+                                        provider.defaultModel.ifBlank { "<enter a model id>" }
+                                )
                             },
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true
                         )
+
+                        if (provider.suggestedModels.isNotEmpty()) {
+                            Spacer(Modifier.height(8.dp))
+
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                provider.suggestedModels.forEach { suggestion ->
+                                    val selected = model == suggestion
+                                    Button(
+                                        onClick = { model = suggestion },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = if (selected) Ink else Cloud,
+                                            contentColor = if (selected) PureWhite else Ink
+                                        ),
+                                        contentPadding = PaddingValues(
+                                            horizontal = 12.dp,
+                                            vertical = 6.dp
+                                        )
+                                    ) {
+                                        Text(suggestion, fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(10.dp))
+
+                        Text(
+                            if (provider.id == AiProviders.OPENAI) {
+                                "Spoken replies first use your Quest's built-in voice (free, on-device); " +
+                                    "this OpenAI key is the backup voice and covers voice transcription."
+                            } else {
+                                "Chat & vision use ${provider.shortName}. Spoken replies use your " +
+                                    "Quest's built-in voice for free (OpenAI speech is only a backup). " +
+                                    "Microphone transcription (Talk / Hey GPT / Live) still needs an " +
+                                    "OpenAI key — save one under OpenAI above, then switch back. " +
+                                    "Typed questions and vision work without it."
+                            },
+                            color = SoftInk,
+                            fontSize = 12.sp
+                        )
+
+                        Spacer(Modifier.height(12.dp))
 
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -333,27 +521,21 @@ private fun SettingsScreen(
                                     !busy &&
                                         (
                                             apiKey.isNotBlank() ||
-                                                settings.hasApiKey()
+                                                settings.hasApiKey(providerId) ||
+                                                provider.id == AiProviders.CUSTOM
                                             ),
                                 onClick = {
                                     busy = true
                                     message = "Testing…"
 
-                                    val keyToTest =
-                                        apiKey.ifBlank {
-                                            settings.getApiKey().orEmpty()
-                                        }
+                                    val endpointToTest = currentEndpoint()
 
                                     scope.launch {
                                         message = try {
                                             withContext(Dispatchers.IO) {
-                                                OpenAIClient.testKey(
+                                                AiClient.testKey(
                                                     context = activity,
-                                                    apiKey = keyToTest,
-                                                    model =
-                                                        model.ifBlank {
-                                                            "gpt-4o-mini"
-                                                        }
+                                                    endpoint = endpointToTest
                                                 )
                                             }
                                         } catch (e: Exception) {
@@ -376,18 +558,22 @@ private fun SettingsScreen(
                                     !busy &&
                                         (
                                             apiKey.isNotBlank() ||
-                                                settings.hasApiKey()
+                                                settings.hasApiKey(providerId) ||
+                                                provider.id == AiProviders.CUSTOM
                                             ),
                                 onClick = {
                                     if (apiKey.isNotBlank()) {
-                                        settings.saveApiKey(apiKey)
+                                        settings.saveApiKey(providerId, apiKey)
                                     }
 
+                                    settings.saveSelectedProvider(providerId)
                                     settings.saveModel(
-                                        model.ifBlank {
-                                            "gpt-4o-mini"
-                                        }
+                                        providerId,
+                                        model.ifBlank { provider.defaultModel }
                                     )
+                                    if (provider.baseUrlEditable) {
+                                        settings.saveCustomBaseUrl(customBaseUrl)
+                                    }
                                     settings.saveUiOpacity(opacity)
                                     onSaved()
                                 },
@@ -441,6 +627,59 @@ private fun SettingsScreen(
                         )
                     }
 
+                    ThemePickerCard(
+                        selectedThemeId = themeId,
+                        onSelectTheme = {
+                            themeId = it
+                            settings.saveTheme(it)
+                        },
+                        opacity = opacity
+                    )
+
+                    GlassCard(opacity) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "Hey GPT acknowledgement sound",
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 18.sp
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    "Plays a louder two-note soft confirmation chime confirmation after QuestSight accepts a Hey GPT request, before it starts answering.",
+                                    color = SoftInk,
+                                    fontSize = 12.sp
+                                )
+                            }
+
+                            Switch(
+                                checked = wakeAckSound,
+                                onCheckedChange = { enabled ->
+                                    wakeAckSound = enabled
+                                    settings.saveWakeAckSound(enabled)
+                                },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = PureWhite,
+                                    checkedTrackColor = Ink,
+                                    uncheckedThumbColor = PureWhite,
+                                    uncheckedTrackColor = Color(0xFFCFCFCF),
+                                    uncheckedBorderColor = Color.Transparent
+                                )
+                            )
+                        }
+
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            if (wakeAckSound) "Default: On • soft confirmation chime confirmation enabled" else "Confirmation sound disabled",
+                            color = SoftInk,
+                            fontSize = 11.sp
+                        )
+                    }
+
                     GlassCard(opacity) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -476,17 +715,19 @@ private fun SettingsScreen(
                             fontSize = 12.sp
                         )
 
-                        TextButton(
-                            onClick = {
-                                activity.startActivity(
-                                    Intent(
-                                        Intent.ACTION_VIEW,
-                                        Uri.parse("https://platform.openai.com/usage")
+                        if (provider.id == AiProviders.OPENAI) {
+                            TextButton(
+                                onClick = {
+                                    activity.startActivity(
+                                        Intent(
+                                            Intent.ACTION_VIEW,
+                                            Uri.parse("https://platform.openai.com/usage")
+                                        )
                                     )
-                                )
+                                }
+                            ) {
+                                Text("Open OpenAI account usage", color = Ink)
                             }
-                        ) {
-                            Text("Open OpenAI account usage", color = Ink)
                         }
                     }
 
@@ -500,10 +741,11 @@ private fun SettingsScreen(
                         Spacer(Modifier.height(10.dp))
 
                         AboutLine("App", "QuestSight")
-                        AboutLine("Version", "0.10.0")
+                        AboutLine("Version", "0.22.0")
                         AboutLine("Created by", "The Virtual Samurai")
+                        AboutLine("Theme", QuestSightThemes.byId(themeId).name)
                         AboutLine("Platform", "Meta Quest / Horizon OS")
-                        AboutLine("AI service", "OpenAI API")
+                        AboutLine("AI service", provider.displayName)
 
                         Spacer(Modifier.height(16.dp))
                         HorizontalDivider(color = Hairline)
@@ -530,11 +772,12 @@ private fun SettingsScreen(
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            "QuestSight connects directly from your headset to OpenAI using the API key " +
-                                "you provide. Your API key is encrypted locally with Android Keystore. " +
-                                "The Virtual Samurai does not operate a separate QuestSight server that " +
-                                "receives your API key, voice recordings, screenshots, or conversations " +
-                                "in this build.",
+                            "QuestSight connects directly from your headset to the AI provider you " +
+                                "select (OpenAI, OpenRouter, Anthropic, Google Gemini, or a custom " +
+                                "gateway) using the API key you save for that provider. Your API keys " +
+                                "are encrypted locally with Android Keystore. The Virtual Samurai does " +
+                                "not operate a separate QuestSight server that receives your API keys, " +
+                                "voice recordings, screenshots, or conversations in this build.",
                             color = SoftInk,
                             fontSize = 12.sp
                         )
@@ -543,9 +786,10 @@ private fun SettingsScreen(
 
                         Text(
                             "When voice features are used, microphone audio is sent to OpenAI for " +
-                                "transcription. When vision is used, headset frames may be sent to OpenAI " +
-                                "to answer visual questions. Full Vision sends recurring visual samples " +
-                                "while it is enabled. The local usage meter is stored on the headset.",
+                                "transcription and spoken replies are generated by OpenAI. When vision " +
+                                "is used, headset frames may be sent to your selected provider to answer " +
+                                "visual questions. Full Vision sends recurring visual samples while it " +
+                                "is enabled. The local usage meter is stored on the headset.",
                             color = SoftInk,
                             fontSize = 12.sp
                         )
@@ -557,8 +801,8 @@ private fun SettingsScreen(
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            "OpenAI API usage may incur charges on the API account associated with your " +
-                                "key. AI-generated responses can be incomplete or incorrect. Do not rely " +
+                            "Usage of the provider and model you select may incur charges on the account " +
+                                "associated with your key. AI-generated responses can be incomplete or incorrect. Do not rely " +
                                 "on QuestSight for emergency, medical, legal, financial, physical-safety, " +
                                 "or other high-stakes decisions. Screen and microphone capture can include " +
                                 "private or sensitive information; disable Vision or voice modes when they " +
@@ -615,14 +859,268 @@ private fun SettingsScreen(
                     }
 
                     Text(
-                        "QuestSight is an independent app using the OpenAI API. " +
-                            "Your API key remains encrypted on this headset with Android Keystore.",
+                        "QuestSight is an independent app. Bring your own API key for OpenAI, " +
+                            "Claude, Gemini, OpenRouter, or another compatible provider. Your API " +
+                            "keys remain encrypted on this headset with Android Keystore.",
                         color = SoftInk,
                         fontSize = 12.sp
                     )
                 }
             }
+
+            // Free-setup walkthrough, opened from the Free Starter card.
+            if (wizardProviderId != null) {
+                val wizardProvider = AiProviders.byId(wizardProviderId!!)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(ThemePanelBaseColor(themeId, 1f))
+                        .padding(14.dp)
+                ) {
+                    FreeSetupWizard(
+                        activity = activity,
+                        settings = settings,
+                        provider = wizardProvider,
+                        starterModel = AiProviders.freeStarterModel(wizardProvider.id),
+                        opacity = opacity,
+                        onClose = { wizardProviderId = null },
+                        onDone = {
+                            wizardProviderId = null
+                            onSaved()
+                        }
+                    )
+                }
+            }
         }
+    }
+}
+
+/**
+ * Step-by-step free-tier setup walkthrough, opened from the Free Starter
+ * card. The account/key creation happens on the provider's own site (an app
+ * cannot create accounts for the user), but everything else — picking the
+ * free model, testing the key, saving it encrypted — happens right here.
+ */
+@Composable
+private fun FreeSetupWizard(
+    activity: Activity,
+    settings: SecureSettings,
+    provider: AiProvider,
+    starterModel: String,
+    opacity: Float,
+    onClose: () -> Unit,
+    onDone: () -> Unit
+) {
+    var key by remember { mutableStateOf("") }
+    var showKey by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+
+    val whatFree: String
+    val step1Body: String
+    val step1Button: String
+    val step2Body: String
+    when (provider.id) {
+        AiProviders.OPENROUTER -> {
+            whatFree =
+                "Free models that can see your screen: “openrouter/free” automatically picks " +
+                    "a free vision model, and QuestSight also presets other free vision models " +
+                    "(Gemma, Nemotron-VL) as fallbacks. Free models have daily/rate limits and " +
+                    "need no billing — a free account + key is all it takes."
+            step1Body =
+                "Tap the button below to open OpenRouter, then sign up free (Google, GitHub, " +
+                    "or email — no card needed for free models)."
+            step1Button = "Open OpenRouter — free signup / keys"
+            step2Body =
+                "On the keys page, tap “Create key”, name it QuestSight, and copy the key " +
+                    "(it starts with sk-or-v1-). Paste it into Step 3 below. The key is stored " +
+                    "only on this headset, encrypted."
+        }
+        AiProviders.GEMINI -> {
+            whatFree =
+                "Gemini vision models on Google AI Studio's free tier — no billing set up " +
+                    "required. The preset model (flash-lite) is the most generous free pick. " +
+                    "Free limits are per-minute and per-day and reset daily."
+            step1Body =
+                "Tap the button below to open Google AI Studio, then sign in with a free " +
+                    "Google account."
+            step1Button = "Open Google AI Studio — free API key"
+            step2Body =
+                "Tap “Create API key” (default project is fine) and copy the key (it starts " +
+                    "with AIza). Paste it into Step 3 below. The key is stored only on this " +
+                    "headset, encrypted."
+        }
+        AiProviders.GROQ -> {
+            whatFree =
+                "Groq's free developer tier runs the Llama 4 Scout vision model very fast, " +
+                    "for free. Free limits apply and reset regularly — if Groq ever renames " +
+                    "the model, you can type the new id in Settings."
+            step1Body =
+                "Tap the button below to open the Groq Console, then sign up free (no card " +
+                    "needed for the free tier)."
+            step1Button = "Open Groq Console — free signup / keys"
+            step2Body =
+                "Go to API Keys, tap “Create API Key”, and copy it (it starts with gsk_). " +
+                    "Paste it into Step 3 below. The key is stored only on this headset, encrypted."
+        }
+        else -> {
+            whatFree = provider.notes
+            step1Body = "Tap the button below to open ${provider.shortName} and create a free account."
+            step1Button = "Open ${provider.shortName} — get a free key"
+            step2Body = "Create an API key there and copy it, then paste it into Step 3 below."
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Button(onClick = onClose) {
+                Text("← Back")
+            }
+            Text(
+                "Free setup: ${provider.shortName}",
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 18.sp
+            )
+        }
+
+        GlassCard(opacity) {
+            Text(
+                "What you get free",
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 16.sp
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(whatFree, color = SoftInk, fontSize = 13.sp)
+        }
+
+        GlassCard(opacity) {
+            Text(
+                "Step 1 — create your free account",
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 16.sp
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(step1Body, color = SoftInk, fontSize = 13.sp)
+            Spacer(Modifier.height(10.dp))
+            Button(
+                onClick = {
+                    try {
+                        activity.startActivity(
+                            Intent(Intent.ACTION_VIEW, Uri.parse(provider.keyUrl))
+                        )
+                    } catch (e: Exception) {
+                        message = "Couldn't open the browser: ${e.message}. Visit ${provider.keyUrl}"
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = Ink),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(step1Button)
+            }
+        }
+
+        GlassCard(opacity) {
+            Text(
+                "Step 2 — create & copy the key",
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 16.sp
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(step2Body, color = SoftInk, fontSize = 13.sp)
+        }
+
+        GlassCard(opacity) {
+            Text(
+                "Step 3 — paste it here",
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 16.sp
+            )
+
+            Spacer(Modifier.height(10.dp))
+
+            OutlinedTextField(
+                value = key,
+                onValueChange = { key = it.trim() },
+                label = { Text("${provider.shortName} API key") },
+                placeholder = { Text(provider.keyHint) },
+                supportingText = {
+                    Text("Model saved with this key: $starterModel (changeable later in Settings)")
+                },
+                visualTransformation =
+                    if (showKey) VisualTransformation.None
+                    else PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true
+            )
+
+            TextButton(onClick = { showKey = !showKey }) {
+                Text(if (showKey) "Hide key" else "Show key", color = Ink)
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(
+                    enabled = !busy && key.isNotBlank(),
+                    onClick = {
+                        busy = true
+                        message = "Testing…"
+                        val endpoint = AiProviders.endpoint(
+                            provider = provider,
+                            apiKey = key,
+                            model = starterModel
+                        )
+                        scope.launch {
+                            message = try {
+                                withContext(Dispatchers.IO) {
+                                    AiClient.testKey(activity, endpoint)
+                                } + " — now tap Save & use."
+                            } catch (e: Exception) {
+                                "Test failed: ${e.message}"
+                            }
+                            busy = false
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Ink)
+                ) {
+                    Text("Test connection")
+                }
+
+                Button(
+                    enabled = !busy && key.isNotBlank(),
+                    onClick = {
+                        settings.saveApiKey(provider.id, key)
+                        settings.saveSelectedProvider(provider.id)
+                        settings.saveModel(provider.id, starterModel)
+                        onDone()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Ink)
+                ) {
+                    Text("Save & use ${provider.shortName} free")
+                }
+            }
+
+            if (message.isNotBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Text(message, color = SoftInk)
+            }
+        }
+
+        Text(
+            "If this free quota ever runs out, QuestSight automatically switches to your " +
+                "other saved free services (repeat this walkthrough for each one). " +
+                "Spoken replies use your Quest's built-in voice for free either way.",
+            color = SoftInk,
+            fontSize = 12.sp
+        )
     }
 }
 
@@ -652,6 +1150,8 @@ private fun MainScreen(
         mutableStateOf(settings.getVoiceMode())
     }
 
+    val themeId = settings.getTheme()
+
     var sharing by remember {
         mutableStateOf(CaptureStore.sharingActive)
     }
@@ -673,6 +1173,7 @@ private fun MainScreen(
     val scope = rememberCoroutineScope()
     val manualRecorder = remember { ManualAudioRecorder(activity) }
     val player = remember { VoicePlayer(activity) }
+    val deviceTts = remember { DeviceTtsPlayer(activity) }
 
     var visionStatus by remember {
         mutableStateOf(CaptureStore.fullVisionStatus)
@@ -744,22 +1245,40 @@ private fun MainScreen(
         onDispose {
             manualRecorder.cancel()
             player.stop()
+            deviceTts.stop()
         }
     }
 
-    fun speakIfEnabled(
-        text: String,
-        apiKey: String
-    ) {
+    fun speakIfEnabled(text: String) {
         if (!voiceReplies) return
 
         scope.launch {
+            // Free first: the Quest's built-in on-device voice needs no key
+            // and no credits. Paid OpenAI speech is only the backup.
+            val spokenFree = try {
+                deviceTts.speakAndWait(text)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                false
+            }
+            if (spokenFree) return@launch
+
+            val voiceKey = settings.getOpenAiApiKey()
+            if (voiceKey.isNullOrBlank()) {
+                manualStatus =
+                    "No voice available: built-in speech is unavailable on this device " +
+                        "and no OpenAI key is saved (save one under OpenAI in Settings " +
+                        "to use spoken replies)."
+                return@launch
+            }
+
             try {
                 val audioFile =
                     withContext(Dispatchers.IO) {
                         OpenAIVoiceApi.synthesize(
                             context = activity,
-                            apiKey = apiKey,
+                            apiKey = voiceKey,
                             text = text,
                             voice = settings.getTtsVoice()
                         )
@@ -777,7 +1296,7 @@ private fun MainScreen(
         val clean = text.trim()
         if (clean.isBlank() || busy) return
 
-        val key = settings.getApiKey()
+        val endpoint = AiProviders.resolve(settings)
 
         val frame =
             if (CaptureStore.sharingActive) {
@@ -786,11 +1305,14 @@ private fun MainScreen(
                 null
             }
 
-        if (key.isNullOrBlank()) {
+        if (
+            endpoint.apiKey.isBlank() &&
+            endpoint.provider.id != AiProviders.CUSTOM
+        ) {
             messages.add(
                 ChatMessage(
                     false,
-                    "No API key is saved. Open Settings."
+                    "No API key is saved for ${endpoint.provider.shortName}. Open Settings."
                 )
             )
             return
@@ -804,10 +1326,10 @@ private fun MainScreen(
         scope.launch {
             val answer = try {
                 withContext(Dispatchers.IO) {
-                    OpenAIClient.ask(
+                    AiClient.ask(
                         context = activity,
-                        apiKey = key,
-                        model = settings.getModel(),
+                        endpoint = endpoint,
+                        fallbacks = AiProviders.freeFallbacks(settings, endpoint),
                         question = clean,
                         jpeg = frame,
                         visualMemory =
@@ -837,7 +1359,7 @@ private fun MainScreen(
 
             if (!answer.startsWith("Error:")) {
                 ConversationStore.add(clean, answer)
-                speakIfEnabled(answer, key)
+                speakIfEnabled(answer)
             }
         }
     }
@@ -980,10 +1502,13 @@ private fun MainScreen(
             return
         }
 
-        val apiKey = settings.getApiKey()
+        // Transcription is an OpenAI service, whatever chat provider is selected.
+        val apiKey = settings.getOpenAiApiKey()
 
         if (apiKey.isNullOrBlank()) {
-            manualStatus = "No API key is saved."
+            manualStatus =
+                "Voice input needs an OpenAI key — save one under OpenAI in Settings, " +
+                    "or type your question instead."
             audioFile.delete()
             return
         }
@@ -1026,6 +1551,72 @@ private fun MainScreen(
         }
     }
 
+    if (themeId == "nordic" || themeId == "cyberpunk" || themeId == "wasteland" || themeId == "virtualsamurai" || themeId == "arcane" || themeId == "scifi" || themeId == "minimaldark") {
+        BespokeMainUi(
+            themeId = themeId,
+            activePage = activePage,
+            onPage = { activePage = it },
+            onSettings = onSettings,
+            sharing = sharing,
+            usage = usage,
+            opacity = opacity,
+            fullVision = fullVision,
+            onFullVision = { enabled ->
+                fullVision = enabled
+                settings.saveFullVision(enabled)
+                CaptureStore.fullVisionEnabled = enabled
+                if (sharing) {
+                    activity.startService(
+                        Intent(activity, CaptureService::class.java)
+                            .setAction(CaptureService.ACTION_SET_FULL_VISION)
+                            .putExtra(CaptureService.EXTRA_FULL_VISION, enabled)
+                    )
+                }
+            },
+            voiceMode = voiceMode,
+            onWakeMode = { enabled ->
+                setVoiceMode(if (enabled) VoiceRuntime.MODE_WAKE else VoiceRuntime.MODE_OFF)
+            },
+            onLiveMode = { enabled ->
+                setVoiceMode(if (enabled) VoiceRuntime.MODE_LIVE else VoiceRuntime.MODE_OFF)
+            },
+            voiceReplies = voiceReplies,
+            onVoiceReplies = { enabled ->
+                voiceReplies = enabled
+                settings.saveVoiceReplies(enabled)
+                if (!enabled) player.stop()
+            },
+            bargeIn = bargeIn,
+            onBargeIn = { enabled ->
+                bargeIn = enabled
+                settings.saveBargeIn(enabled)
+            },
+            onStartVision = {
+                val manager = activity.getSystemService(
+                    Context.MEDIA_PROJECTION_SERVICE
+                ) as MediaProjectionManager
+                projectionLauncher.launch(manager.createScreenCaptureIntent())
+            },
+            onStopVision = {
+                activity.stopService(Intent(activity, CaptureService::class.java))
+                sharing = false
+            },
+            voiceRuntimeStatus = voiceRuntimeStatus,
+            visionStatus = visionStatus,
+            latestObservation = latestObservation,
+            manualStatus = manualStatus,
+            manualRecording = manualRecording,
+            busy = busy,
+            onManualTalk = {
+                if (manualRecording) stopManualTalkAndAsk() else startManualTalk()
+            },
+            messages = messages,
+            question = question,
+            onQuestion = { question = it },
+            onSend = { submitQuestion(question) },
+            manualEnabled = voiceMode == VoiceRuntime.MODE_OFF
+        )
+    } else {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1035,14 +1626,22 @@ private fun MainScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .clip(SlantedPanelShape)
-                .background(PureWhite.copy(alpha = opacity))
+                .background(ThemePanelBaseColor(themeId, opacity))
         ) {
-            WaveField(
+            ThemeBackdrop(
+                themeId = themeId,
                 modifier = Modifier.matchParentSize(),
                 opacity = opacity
             )
 
-            DecorativeBrand(
+            ThemeFrameOverlay(
+                themeId = themeId,
+                modifier = Modifier.matchParentSize(),
+                opacity = opacity
+            )
+
+            ThemeBadge(
+                themeId = themeId,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(end = 48.dp, bottom = 34.dp)
@@ -1274,6 +1873,7 @@ private fun MainScreen(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -1386,7 +1986,7 @@ private fun Sidebar(
         Spacer(Modifier.height(14.dp))
 
         Text(
-            "QuestSight v0.10.0",
+            "QuestSight v0.22.0",
             color = SoftInk,
             fontSize = 9.sp
         )
@@ -1399,7 +1999,7 @@ private fun Sidebar(
         )
 
         Text(
-            "Powered by OpenAI",
+            "Bring your own AI provider",
             color = SoftInk,
             fontSize = 9.sp
         )
@@ -1448,6 +2048,57 @@ private fun SidebarItem(
     }
 }
 
+/**
+ * Live credit-usage warning shown under the top controls (and under the
+ * bespoke themes) whenever a mode that continuously spends API credits
+ * is on. Renders nothing when every mode is in its cheap/off state.
+ */
+@Composable
+fun ApiCostWarning(
+    fullVision: Boolean,
+    voiceMode: String,
+    modifier: Modifier = Modifier
+) {
+    val live = voiceMode == VoiceRuntime.MODE_LIVE
+    val wake = voiceMode == VoiceRuntime.MODE_WAKE
+
+    val text = when {
+        fullVision && live ->
+            "⚠ Credits are running NOW: FULL Vision sends a headset view to your AI provider " +
+                "about every 5 seconds, and Live Conversation pays for transcription + an AI " +
+                "reply on every turn. Turn one or both off to stop the charges adding up."
+        fullVision ->
+            "⚠ FULL Vision is ON — a headset view is sent to your AI provider about every " +
+                "5 seconds (roughly 12 image requests a minute), so API credits are being " +
+                "used continuously. Switch Vision to ASK to pay only when you ask it to look."
+        live ->
+            "⚠ Live Conversation is ON — the mic is always listening and every turn costs " +
+                "paid transcription plus a paid AI reply. Use Hey GPT or push-to-talk to " +
+                "spend far less, and turn this off when you stop talking to QuestSight."
+        wake ->
+            "Note: Hey GPT is ON — speech is transcribed (paid) while it listens for the " +
+                "wake phrase; answers are only charged after it hears “Hey GPT”. Turn it " +
+                "off when you're done talking to QuestSight."
+        else -> null
+    } ?: return
+
+    Surface(
+        color = Color(0xFFFFF1C9).copy(alpha = 0.95f),
+        shape = RoundedCornerShape(12.dp),
+        shadowElevation = 2.dp,
+        modifier = modifier
+    ) {
+        Text(
+            text,
+            color = Color(0xFF6B4E00),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            lineHeight = 15.sp,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+        )
+    }
+}
+
 @Composable
 private fun TopControls(
     fullVision: Boolean,
@@ -1461,6 +2112,7 @@ private fun TopControls(
     onBargeIn: (Boolean) -> Unit,
     opacity: Float
 ) {
+    Column(modifier = Modifier.fillMaxWidth()) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1489,20 +2141,24 @@ private fun TopControls(
             ) {
                 Column {
                     Text(
-                        "Vision mode",
+                        "Vision — what it sends",
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 12.sp
                     )
                     Text(
-                        if (fullVision) "Always aware" else "When asked",
+                        if (fullVision) {
+                            "FULL: a view every ~5s • burns credits"
+                        } else {
+                            "ASK: only when you ask it to look • cheapest"
+                        },
                         color = SoftInk,
                         fontSize = 9.sp
                     )
                 }
 
                 MiniSegment(
-                    left = "ASK",
-                    right = "FULL",
+                    left = "Ask only",
+                    right = "Full ~5s",
                     rightSelected = fullVision,
                     onChange = onFullVision
                 )
@@ -1510,8 +2166,8 @@ private fun TopControls(
         }
 
         TogglePill(
-            title = "Hey GPT",
-            subtitle = "Wake phrase",
+            title = "Hey GPT wake word",
+            subtitle = "Say “Hey GPT”, then ask • speech transcribed (paid)",
             checked =
                 voiceMode == VoiceRuntime.MODE_WAKE,
             onCheckedChange = onWakeMode,
@@ -1520,7 +2176,7 @@ private fun TopControls(
 
         TogglePill(
             title = "Live conversation",
-            subtitle = "Talk naturally",
+            subtitle = "Always listening • paid transcription + reply every turn",
             checked =
                 voiceMode == VoiceRuntime.MODE_LIVE,
             onCheckedChange = onLiveMode,
@@ -1529,19 +2185,28 @@ private fun TopControls(
 
         TogglePill(
             title = "Voice replies",
-            subtitle = "Speak back",
+            subtitle = "Speaks answers aloud • built-in voice (free)",
             checked = voiceReplies,
             onCheckedChange = onVoiceReplies,
             opacity = opacity
         )
 
         TogglePill(
-            title = "Barge in",
-            subtitle = "Interrupt replies",
+            title = "Barge-in",
+            subtitle = "Interrupt while it speaks • free",
             checked = bargeIn,
             onCheckedChange = onBargeIn,
             opacity = opacity
         )
+    }
+
+    ApiCostWarning(
+        fullVision = fullVision,
+        voiceMode = voiceMode,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp)
+    )
     }
 }
 
@@ -1692,8 +2357,8 @@ private fun HelpPage(
 
             HelpStep(
                 "1",
-                "Add your OpenAI API key",
-                "Open Settings, paste your OpenAI API key, leave the model as gpt-4o-mini unless you want another supported model, press Test connection, then Save. A ChatGPT subscription and OpenAI API billing are separate."
+                "Choose a provider and add its API key",
+                "Open Settings, pick OpenAI, OpenRouter, Anthropic, Google Gemini, Groq, or a custom OpenAI-compatible gateway, paste that provider's API key, choose or type a model, press Test connection, then Save. Each provider keeps its own key and model. Prefer free? Use the Free starter card at the top of Settings — OpenRouter free models, Gemini free tier, and Groq free tier can see your screen and answer for free, and if one hits its quota QuestSight automatically switches to your other saved free services. Subscriptions (such as ChatGPT) are separate from API billing. Spoken replies use your headset's built-in voice for free; microphone transcription still uses an OpenAI key saved under the OpenAI provider."
             )
 
             HelpStep(
@@ -1704,14 +2369,14 @@ private fun HelpPage(
 
             HelpStep(
                 "3",
-                "Choose how Vision works",
-                "ASK sends the current view when a visual question needs it. FULL samples the headset view about every five seconds and keeps short-term visual memory. FULL uses considerably more API usage."
+                "Choose how Vision works — this controls cost",
+                "ASK (Ask only) sends the current view only when a visual question needs it — cheapest. FULL sends a headset view to your AI provider about every five seconds (roughly 12 image requests a minute) and keeps short-term visual memory. FULL keeps using API credits even when you are not asking anything, so switch back to ASK when you don't need constant awareness."
             )
 
             HelpStep(
                 "4",
-                "Choose a voice mode",
-                "Manual Talk is push-to-talk. Hey GPT listens in the background for the wake phrase. Live Conversation listens for natural speech turns without a wake phrase. Hey GPT and Live Conversation are mutually exclusive."
+                "Choose a voice mode — hands-free listening is paid",
+                "Manual Talk (push-to-talk) is charged once per press — cheapest. Hey GPT transcribes the speech it hears (paid) while listening for the wake phrase, then charges an answer after “Hey GPT”. Live Conversation listens continuously and charges transcription + a reply for every turn — most convenient, most expensive. Hey GPT and Live Conversation are mutually exclusive. Turn hands-free modes off when you're done talking to QuestSight."
             )
 
             HelpStep(
@@ -1729,28 +2394,33 @@ private fun HelpPage(
             )
 
             HelpControl(
-                "ASK / FULL",
-                "ASK = on-demand visual analysis. FULL = recurring background visual analysis with recent scene memory."
+                "Vision: Ask only / Full ~5s",
+                "ASK = on-demand visual analysis: a view is sent only when your question needs it (pay per look). FULL = a view is sent to your provider about every five seconds for recent scene memory (pay continuously, roughly 12 image requests a minute). A warning strip appears under the top bar while FULL is on."
             )
 
             HelpControl(
-                "Hey GPT",
-                "Wake-word mode. Say “Hey GPT” followed by your question. You can also say only “Hey GPT” and then speak the question as the next utterance."
+                "Hey GPT wake word",
+                "Wake-word mode. Say “Hey GPT” followed by your question, or say only “Hey GPT” and then speak the question as the next utterance. Speech is transcribed (paid) while it listens for the wake phrase; answers are charged after the wake phrase."
+            )
+
+            HelpControl(
+                "Hey GPT acknowledgement sound",
+                "On by default. Plays a louder two-note soft confirmation chime after a valid Hey GPT request is accepted so you immediately know QuestSight heard you before the answer is ready. Turn it on or off in Settings."
             )
 
             HelpControl(
                 "Live conversation",
-                "Continuous conversational turn-taking. Speak naturally without saying GPT. QuestSight detects the end of your speech and treats it as the next turn."
+                "Continuous conversational turn-taking: speak naturally without saying GPT and QuestSight treats the end of your speech as the next turn. Because it is always listening, every turn costs paid transcription plus a paid AI reply — turn it off when you stop talking to QuestSight. A warning strip appears under the top bar while it is on."
             )
 
             HelpControl(
                 "Voice replies",
-                "When on, QuestSight speaks answers through the headset. When off, responses remain text-only."
+                "When on, QuestSight speaks answers through the headset. It first uses your Quest's built-in on-device voice — free, no key, no credits. Only if that built-in voice is unavailable does it fall back to paid OpenAI speech. When off, responses remain text-only."
             )
 
             HelpControl(
-                "Barge in",
-                "Lets you interrupt QuestSight while it is speaking. Your speech stops the current spoken answer and becomes the next conversation turn."
+                "Barge-in",
+                "Free. Lets you interrupt QuestSight while it is speaking. Your speech stops the current spoken answer and becomes the next conversation turn (that follow-up turn is then charged as usual)."
             )
 
             HelpControl(
@@ -1780,7 +2450,7 @@ private fun HelpPage(
 
             HelpControl(
                 "Usage today",
-                "Shows API activity generated by this QuestSight installation, including tokens, visual requests, Full Vision samples, transcription duration, and speech requests. It is not your entire OpenAI account usage."
+                "Shows API activity generated by this QuestSight installation, including tokens, visual requests, Full Vision samples, transcription duration, and speech requests. It is not your entire provider account usage."
             )
 
             HorizontalDivider(color = Hairline)
@@ -1831,7 +2501,7 @@ private fun HelpPage(
             )
 
             Text(
-                "Privacy reminder: voice and visual features can send microphone audio or headset images to OpenAI. Turn off Vision or voice modes when you do not want those features processing what is around you.",
+                "Privacy reminder: voice features send microphone audio to OpenAI, and visual features can send headset images to your selected AI provider. Turn off Vision or voice modes when you do not want those features processing what is around you.",
                 color = SoftInk,
                 fontSize = 12.sp
             )
@@ -2056,9 +2726,12 @@ private fun VisionPage(
 
         Text(
             if (fullVision) {
-                "QuestSight samples your current view about every five seconds and keeps compact short-term visual memory."
+                "QuestSight samples your current view about every five seconds and keeps compact short-term visual memory. " +
+                    "This is the expensive mode: roughly 12 image requests per minute are sent to your AI provider (and charged) " +
+                    "for as long as it stays on — even when you are not asking questions. Switch to ASK when you don't need it."
             } else {
-                "The current frame stays on the Quest and is sent when a visual question needs it."
+                "The current frame stays on the Quest and is sent only when a visual question needs it — the cheaper way to use Vision, " +
+                    "because you pay per look instead of continuously."
             },
             color = SoftInk
         )
@@ -2116,13 +2789,16 @@ private fun VoicePage(
         Text(
             when (voiceMode) {
                 VoiceRuntime.MODE_WAKE ->
-                    "Hey GPT mode is active."
+                    "Hey GPT mode is active — speech is transcribed (paid) while it listens for the wake phrase. " +
+                        "Answers are charged only after it hears “Hey GPT”, but listening itself is not free."
 
                 VoiceRuntime.MODE_LIVE ->
-                    "Live Conversation is active."
+                    "Live Conversation is active — and listening hands-free the whole time. Every turn you speak costs " +
+                        "paid transcription plus a paid AI reply, so turn it off when you stop talking to QuestSight."
 
                 else ->
-                    "Hands-free voice is off."
+                    "Hands-free voice is off. Push-to-talk below charges one transcription + one reply per press — " +
+                        "the cheapest voice option."
             },
             color = SoftInk
         )

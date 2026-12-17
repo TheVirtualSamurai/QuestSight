@@ -227,10 +227,13 @@ class CaptureService : Service() {
                 }
 
                 val settings = SecureSettings(this@CaptureService)
-                val apiKey = settings.getApiKey()
+                val endpoint = AiProviders.resolve(settings)
                 val frame = CaptureStore.latestJpeg?.copyOf()
 
-                if (apiKey.isNullOrBlank() || frame == null) {
+                if (
+                    (endpoint.apiKey.isBlank() && endpoint.provider.id != AiProviders.CUSTOM) ||
+                    frame == null
+                ) {
                     CaptureStore.fullVisionStatus = "Full Vision waiting"
                     continue
                 }
@@ -238,10 +241,10 @@ class CaptureService : Service() {
                 CaptureStore.fullVisionStatus = "Full Vision watching…"
 
                 try {
-                    val observation = OpenAIClient.observe(
+                    val observation = AiClient.observe(
                         context = this@CaptureService,
-                        apiKey = apiKey,
-                        model = settings.getModel(),
+                        endpoint = endpoint,
+                        fallbacks = AiProviders.freeFallbacks(settings, endpoint),
                         jpeg = frame,
                         recentMemory = CaptureStore.visualMemory()
                     )

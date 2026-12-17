@@ -6,6 +6,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.MediaPlayer
 import android.os.IBinder
 import kotlinx.coroutines.*
 import java.util.Locale
@@ -25,12 +27,17 @@ class VoiceAssistantService : Service() {
     private var speechJob: Job? = null
     private var segmenter: SpeechSegmenter? = null
     private var player: VoicePlayer? = null
+    private var deviceTts: DeviceTtsPlayer? = null
+    private var acknowledgementPlayer: MediaPlayer? = null
 
     @Volatile
     private var abortListening = false
 
     @Volatile
     private var ignoreMicUntilMs = 0L
+
+    @Volatile
+    private var acknowledgementIgnoreUntilMs = 0L
 
     private var awaitingWakeFollowupUntilMs = 0L
     private var lastSpokenText = ""
@@ -40,6 +47,12 @@ class VoiceAssistantService : Service() {
     override fun onCreate() {
         super.onCreate()
         player = VoicePlayer(this)
+        deviceTts = DeviceTtsPlayer(this)
+
+        // The acknowledgement chime is created on demand with MediaPlayer.
+        // This is more reliable on Quest than SoundPool for this short effect.
+
+
         createNotificationChannel()
     }
 
@@ -130,7 +143,8 @@ class VoiceAssistantService : Service() {
                                 VoiceRuntime.isSpeaking ||
                                     speechJob?.isActive == true
 
-                            (!bargeIn && voiceOutputActive) ||
+                            now < acknowledgementIgnoreUntilMs ||
+                                (!bargeIn && voiceOutputActive) ||
                                 (!bargeIn && now < ignoreMicUntilMs)
                         }
                     ) ?: continue
@@ -148,10 +162,18 @@ class VoiceAssistantService : Service() {
 
     private suspend fun processUtterance(pcm: ByteArray) {
         val settings = SecureSettings(this)
-        val apiKey = settings.getApiKey()
+        val endpoint = AiProviders.resolve(settings)
+        // Transcription/TTS are OpenAI services; chat/vision use the selected provider.
+        val voiceKey = settings.getOpenAiApiKey()
 
-        if (apiKey.isNullOrBlank()) {
-            VoiceRuntime.status = "No API key saved"
+        if (voiceKey.isNullOrBlank()) {
+            VoiceRuntime.status =
+                if (endpoint.apiKey.isBlank() && endpoint.resolvedModel().isBlank()) {
+                    "No API key saved"
+                } else {
+                    "Voice needs an OpenAI key (save one under OpenAI in Settings); " +
+                        "typed chat uses ${endpoint.provider.shortName}"
+                }
             return
         }
 
@@ -160,7 +182,7 @@ class VoiceAssistantService : Service() {
         val transcript = try {
             OpenAIVoiceApi.transcribePcm(
                 context = this,
-                apiKey = apiKey,
+                apiKey = voiceKey,
                 pcm = pcm
             ).trim()
         } catch (e: Exception) {
@@ -216,9 +238,12 @@ class VoiceAssistantService : Service() {
 
             if (stripped != null) {
                 if (stripped.isBlank()) {
+                    if (settings.getWakeAckSound()) {
+                        playWakeAcknowledgement()
+                    }
                     awaitingWakeFollowupUntilMs = now + 9_000L
                     VoiceRuntime.status =
-                        "Yes? Listening for your question…"
+                        "Received • listening for your question…"
                     return
                 }
 
@@ -231,12 +256,18 @@ class VoiceAssistantService : Service() {
                 VoiceRuntime.status = "Listening for “Hey GPT”"
                 return
             }
+
+            if (settings.getWakeAckSound()) {
+                playWakeAcknowledgement()
+            }
+            VoiceRuntime.status = "Received • thinking…"
         }
 
         answerUser(
             userMessage = userMessage,
             settings = settings,
-            apiKey = apiKey,
+            endpoint = endpoint,
+            voiceKey = voiceKey,
             mode = mode
         )
     }
@@ -244,7 +275,8 @@ class VoiceAssistantService : Service() {
     private suspend fun answerUser(
         userMessage: String,
         settings: SecureSettings,
-        apiKey: String,
+        endpoint: AiEndpoint,
+        voiceKey: String,
         mode: String
     ) {
         VoiceRuntime.status = "Thinking…"
@@ -267,10 +299,10 @@ class VoiceAssistantService : Service() {
             }
 
         val answer = try {
-            OpenAIClient.ask(
+            AiClient.ask(
                 context = this,
-                apiKey = apiKey,
-                model = settings.getModel(),
+                endpoint = endpoint,
+                fallbacks = AiProviders.freeFallbacks(settings, endpoint),
                 question = userMessage,
                 jpeg = frame,
                 visualMemory =
@@ -307,14 +339,6 @@ class VoiceAssistantService : Service() {
         speechJob = scope.launch {
             try {
                 VoiceRuntime.status = "Preparing voice…"
-
-                val speechFile = OpenAIVoiceApi.synthesize(
-                    context = this@VoiceAssistantService,
-                    apiKey = apiKey,
-                    text = answer,
-                    voice = settings.getTtsVoice()
-                )
-
                 VoiceRuntime.isSpeaking = true
                 VoiceRuntime.status =
                     if (settings.getBargeIn()) {
@@ -323,7 +347,27 @@ class VoiceAssistantService : Service() {
                         "Speaking…"
                     }
 
-                player?.playAndWait(speechFile)
+                // Free first: the headset's built-in on-device voice. It
+                // speaks (and can be stopped by barge-in) with no credits;
+                // paid OpenAI speech is only the backup if it is unavailable.
+                val spokenFree = try {
+                    deviceTts?.speakAndWait(answer) ?: false
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    false
+                }
+
+                if (!spokenFree) {
+                    val speechFile = OpenAIVoiceApi.synthesize(
+                        context = this@VoiceAssistantService,
+                        apiKey = voiceKey,
+                        text = answer,
+                        voice = settings.getTtsVoice()
+                    )
+
+                    player?.playAndWait(speechFile)
+                }
             } catch (_: CancellationException) {
                 // Expected when the user barges in.
             } catch (e: Exception) {
@@ -347,11 +391,87 @@ class VoiceAssistantService : Service() {
         }
     }
 
+    private fun playWakeAcknowledgement() {
+        acknowledgementIgnoreUntilMs =
+            System.currentTimeMillis() + 760L
+
+        try {
+            try {
+                acknowledgementPlayer?.stop()
+            } catch (_: Exception) {
+            }
+
+            try {
+                acknowledgementPlayer?.release()
+            } catch (_: Exception) {
+            }
+
+            acknowledgementPlayer = null
+
+            val descriptor =
+                resources.openRawResourceFd(R.raw.hey_gpt_ack)
+                    ?: return
+
+            val player =
+                MediaPlayer().apply {
+                    setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(
+                                AudioAttributes.CONTENT_TYPE_SONIFICATION
+                            )
+                            .build()
+                    )
+
+                    setDataSource(
+                        descriptor.fileDescriptor,
+                        descriptor.startOffset,
+                        descriptor.length
+                    )
+                    descriptor.close()
+
+                    setVolume(0.45f, 0.45f)
+
+                    setOnCompletionListener { completed ->
+                        try {
+                            completed.release()
+                        } catch (_: Exception) {
+                        }
+
+                        if (acknowledgementPlayer === completed) {
+                            acknowledgementPlayer = null
+                        }
+                    }
+
+                    setOnErrorListener { failed, _, _ ->
+                        try {
+                            failed.release()
+                        } catch (_: Exception) {
+                        }
+
+                        if (acknowledgementPlayer === failed) {
+                            acknowledgementPlayer = null
+                        }
+
+                        true
+                    }
+
+                    prepare()
+                    start()
+                }
+
+            acknowledgementPlayer = player
+        } catch (_: Exception) {
+            // The acknowledgement sound must never block voice processing.
+        }
+    }
+
     private fun interruptSpeech() {
         speechSerial += 1L
         speechJob?.cancel()
         speechJob = null
         player?.stop()
+        deviceTts?.stop()
         VoiceRuntime.isSpeaking = false
         speechEndedAtMs = System.currentTimeMillis()
         ignoreMicUntilMs = speechEndedAtMs + 100L
@@ -475,6 +595,20 @@ class VoiceAssistantService : Service() {
 
     override fun onDestroy() {
         stopVoice()
+
+        try {
+            acknowledgementPlayer?.stop()
+        } catch (_: Exception) {
+        }
+
+        try {
+            acknowledgementPlayer?.release()
+        } catch (_: Exception) {
+        }
+
+        acknowledgementPlayer = null
+        deviceTts?.shutdown()
+        deviceTts = null
         scope.cancel()
         super.onDestroy()
     }
